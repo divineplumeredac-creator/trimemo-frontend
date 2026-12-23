@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import AdminDashboard from "./AdminDashboard";
-import MarketingHome from "./MarketingHome";
+import MarketingHome, { type SimulationChoice } from "./MarketingHome";
 import AmbassadorProgram from "./AmbassadorProgram";
 import {rememberReferralFromUrl,attributeReferralToProject} from "./ambassador-referral";
 import { registerOwnedProject, recoverMatchingAttachments } from "./project-account";
@@ -97,6 +97,21 @@ type FileInput = {
 };
 
 const TARGETED_PARTS = ["Introduction générale","Problématique de recherche","Revue de littérature","Cadre conceptuel","Cadre théorique","Méthodologie de recherche","Analyse des résultats","Discussion des résultats","Recommandations","Conclusion générale","Chapitre personnalisé","Autre partie"] as const;
+const SIMULATION_KEY = "trimemo_pending_price_simulation_v1";
+function readPendingSimulation(): SimulationChoice | null {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(SIMULATION_KEY)||"null");
+    if(!saved || !Number.isFinite(saved.createdAt) || Date.now()-saved.createdAt>86400000 || saved.createdAt>Date.now()) return null;
+    const p=saved.choice;
+    if(!p || !["full_document","targeted_writing"].includes(p.writingMode) ||
+      !["Mémoire","Thèse","Rapport","Dissertation","Devoir","Article scientifique","Autre"].includes(p.typeDoc) ||
+      !["Licence 1","Licence 2","Licence 3","Master 1","Master 2","Doctorat","Autre"].includes(p.niveau) ||
+      !Number.isInteger(p.pages)||p.pages<1||p.pages>300) return null;
+    const targetedParts=p.writingMode==="targeted_writing" && Array.isArray(p.targetedParts)?p.targetedParts.filter((v:unknown)=>typeof v==="string"&&TARGETED_PARTS.some(part=>part===v)).slice(0,1):[];
+    if(p.writingMode==="targeted_writing"&&!targetedParts.length)return null;
+    return {writingMode:p.writingMode,targetedParts,typeDoc:p.typeDoc,niveau:p.niveau,pages:p.pages};
+  } catch {return null;}
+}
 type ProjectData = {
   writingMode?: "full_document" | "targeted_writing";
   targetedParts?: string[];
@@ -667,7 +682,7 @@ export default function App() {
   const [showConfirmationResend, setShowConfirmationResend] = useState(false);
   const [clientAuthBusy, setClientAuthBusy] = useState(false);
   const [clientLogoutBusy, setClientLogoutBusy] = useState(false);
-  const authIntent = useRef(new URLSearchParams(window.location.search).get("next") === "ambassadors" || window.sessionStorage.getItem("trimemo_auth_intent") === "ambassador" ? "ambassador" : new URLSearchParams(window.location.search).get("start") === "1" ? "project" : "dashboard");
+  const authIntent = useRef(new URLSearchParams(window.location.search).get("next") === "ambassadors" || window.sessionStorage.getItem("trimemo_auth_intent") === "ambassador" ? "ambassador" : (new URLSearchParams(window.location.search).get("start") === "1" || (window.sessionStorage.getItem("trimemo_auth_intent") === "project" && readPendingSimulation())) ? "project" : "dashboard");
   const confirmationHandled = useRef(false);
   const startProjectRef = useRef<() => Promise<void>>(async () => {});
   const [pendingPaymentMethod, setPendingPaymentMethod] = useState<"paypal" | "mobile-money" | null>(null);
@@ -928,7 +943,7 @@ export default function App() {
           if (Array.isArray(saved.blocks)) setBlocks(saved.blocks);
           // An unfinished project without a validated plan must reopen at the
           // appropriate earlier step rather than a blank writing screen.
-          setView(saved.selectedPlan && saved.selectedProblematic ? "writing" : saved.premium ? "premium" : "project");
+          setView(saved.selectedPlan && saved.selectedProblematic ? "writing" : saved.premium ? "premium" : saved.estimate && saved.project?.pricingQuoteToken ? "estimate" : "project");
           setWritingTab("writing");
           if (saved.previewTab) setPreviewTab(saved.previewTab);
           if (saved.premiumNav) setPremiumNav(saved.premiumNav);
@@ -1416,10 +1431,11 @@ export default function App() {
     if (!session?.token || !session?.userId) {
       setClientAuthMode("login"); setClientAuthNotice("Connectez-vous ou créez votre compte avant de commencer un projet."); setView("account"); return;
     }
+    const simulated=readPendingSimulation();
     const next: ProjectData = {
       projectId: createProjectId(), formula: formula || "MASTER", sujet: "", domaine: "", contexte: "",
       problematiquePersonnelle: "", planPersonnel: "", consignes: "", niveau: "", typeDoc: "Mémoire",
-      pages: 0, email: "", files: [],
+      pages: 0, email: "", files: [], ...(simulated||{}),
     };
     creatingProject.current = true;
     try {
@@ -1452,6 +1468,7 @@ export default function App() {
       }
       return;
     } finally { creatingProject.current = false; }
+    try { window.localStorage.removeItem(SIMULATION_KEY); window.sessionStorage.removeItem("trimemo_auth_intent"); } catch {}
     // Le formulaire s’ouvre dans le parcours client, sans retour à l’accueil.
     setClientProjectFlow(true);
     // Nouveau projet = nouvel identifiant et nouveau droit de paiement.
@@ -1605,6 +1622,21 @@ export default function App() {
   }
 
   function goToProject() {
+    if (!ownerRoute && view === "home") {
+      document.getElementById("simulateur")?.scrollIntoView({behavior:"smooth",block:"start"});
+      return;
+    }
+    try { window.localStorage.removeItem(SIMULATION_KEY); } catch {}
+    openProjectFlow();
+  }
+  function beginSimulatedProject(choice:SimulationChoice) {
+    try {
+      window.localStorage.setItem(SIMULATION_KEY, JSON.stringify({choice,createdAt:Date.now()}));
+      window.sessionStorage.setItem("trimemo_auth_intent","project");
+    } catch {pushToast("error","Le navigateur ne permet pas de conserver votre simulation. Activez le stockage local puis réessayez.");return;}
+    openProjectFlow();
+  }
+  function openProjectFlow() {
     let session: any = null;
     try { session = JSON.parse(window.localStorage.getItem("trimemo_client_session") || "null"); } catch {}
     if (!ownerRoute && (!session?.token || !session?.userId)) {
@@ -2122,6 +2154,14 @@ export default function App() {
     pushToast("success","La structure de vos parties est prête. Vous pouvez commencer la rédaction.");
   }
 
+  async function acceptProjectEstimate() {
+    if (loading || !estimate || !project.pricingQuoteToken) return;
+    if (project.writingMode !== "targeted_writing") { await generatePublicProblematics(); return; }
+    setLoading(true);setGenerationError("");
+    try { await startTargetedWriting(project); }
+    catch(error) { const message=error instanceof Error?error.message:"Impossible de préparer la rédaction ciblée.";setGenerationError(message);pushToast("error",message); }
+    finally {setLoading(false);}
+  }
   async function analyzeProject() {
     if (ownerRoute) {
       await generateOwnerFirstProblematic();
@@ -2164,11 +2204,11 @@ export default function App() {
         country: String(data.estimate.country || ""),
         pricingQuoteToken: String(data.estimate.pricingQuoteToken),
       };
-      // L’estimation est calculée et conservée, mais elle reste masquée jusqu’à l’aperçu final.
+      // The signed price must be displayed and explicitly accepted before generating content.
       setEstimate(analyzedEstimate);
       setProject(analyzedProject);
-      if (analyzedProject.writingMode === "targeted_writing") await startTargetedWriting(analyzedProject);
-      else await generatePublicProblematics(analyzedEstimate, analyzedProject);
+      setView("estimate");
+      window.scrollTo({top:0,behavior:"smooth"});
     } catch (error) {
       const message = error instanceof Error ? error.message : "Impossible d'analyser le projet.";
       setGenerationError(message);
@@ -2458,7 +2498,7 @@ export default function App() {
       }
       setClientEmailDisplay(String(session.email || ""));
       setClientNameDisplay(String(session.fullName || "Mon compte"));
-      setView(saved.selectedPlan && saved.selectedProblematic ? "writing" : saved.premium ? "premium" : "project");
+      setView(saved.selectedPlan && saved.selectedProblematic ? "writing" : saved.premium ? "premium" : saved.estimate && saved.project?.pricingQuoteToken ? "estimate" : "project");
       setWritingTab("writing");
       window.history.replaceState({}, document.title, window.location.pathname);
       pushToast("success", data.project?.payment_status === "paid"
@@ -4638,7 +4678,7 @@ export default function App() {
       {view === "ambassadors" && <AmbassadorProgram backLabel={ambassadorOrigin.current === "dashboard" ? "Retour au tableau de bord" : "Retour à l’accueil"} onBack={() => { const origin = ambassadorOrigin.current; ambassadorOrigin.current = "home"; setView(origin); if (origin === "dashboard") void loadClientProjects(); }} onLogin={() => { authIntent.current="ambassador"; window.sessionStorage.setItem("trimemo_auth_intent","ambassador"); setClientAuthMode("login"); setClientAuthError(""); setClientAuthNotice(""); setView("account"); }} onSignup={() => { authIntent.current="ambassador"; window.sessionStorage.setItem("trimemo_auth_intent","ambassador"); setClientAuthMode("signup"); setClientAuthError(""); setClientAuthNotice(""); setView("account"); }} />}
       {view === "home" && (
         <>
-          <MarketingHome onStart={goToProject} onRevision={() => { setClientDashboardTab("documents"); setView("dashboard"); void loadClientProjects(); }} onAmbassadors={() => { ambassadorOrigin.current = "home"; setView("ambassadors"); window.scrollTo({top:0,behavior:"smooth"}); }} />
+          <MarketingHome onStart={goToProject} onSimulatedStart={beginSimulatedProject} onRevision={() => { setClientDashboardTab("documents"); setView("dashboard"); void loadClientProjects(); }} onAmbassadors={() => { ambassadorOrigin.current = "home"; setView("ambassadors"); window.scrollTo({top:0,behavior:"smooth"}); }} />
 
         </>
       )}
@@ -4663,7 +4703,7 @@ export default function App() {
               
             </div>
 
-            {generationError && view === "project" && (
+            {generationError && (view === "project" || view === "estimate") && (
               <div className="mb-5 rounded-2xl border border-[#B42318]/30 bg-[#B42318]/10 p-4 font-inter text-sm leading-6 text-[#173F4D]">
                 <strong>Une difficulté est survenue :</strong> {generationError}
               </div>
@@ -4673,7 +4713,7 @@ export default function App() {
               <section className="grid gap-6 lg:grid-cols-[1fr_360px]">
                 <article className="rounded-[24px] border border-[#173F4D]/10 bg-white p-5 lg:p-7">
                   <h3 className="mt-3 font-playfair text-3xl text-[#173F4D]">Estimation du coût</h3>
-                  <p className="mt-4 font-inter text-sm leading-[1.8] text-[#5E6B73]">Trimémo a analysé le sujet, le niveau, les consignes et les documents fournis. Le montant est provisoire et couvre le service automatisé prévu pour le projet, y compris les propositions, les améliorations, les contrôles automatiques et l’aperçu avant paiement. La correction humaine est une prestation distincte, non comprise dans ce prix.</p>
+                  <p className="mt-4 font-inter text-sm leading-[1.8] text-[#5E6B73]">Trimémo a analysé le sujet, le niveau, les consignes et les documents fournis. Le devis couvre le volume demandé, les propositions, les améliorations, les contrôles automatiques et l’aperçu avant paiement. Validez ce montant avant de lancer la préparation de la rédaction. La correction humaine est une prestation distincte, non comprise dans ce prix.</p>
                   <div className="mt-6 grid gap-3 sm:grid-cols-2">
                     <div className="rounded-2xl bg-[#173F4D]/10 p-4"><div className="font-inter text-xs text-[#5E6B73]">Type de document</div><div className="mt-1 font-inter text-sm font-semibold text-[#173F4D]">{project.typeDoc}</div></div>
                     <div className="rounded-2xl bg-[#173F4D]/10 p-4"><div className="font-inter text-xs text-[#5E6B73]">Niveau académique</div><div className="mt-1 font-inter text-sm font-semibold text-[#173F4D]">{project.niveau}</div></div>
@@ -4691,15 +4731,15 @@ export default function App() {
                 </article>
                 <aside className="h-fit rounded-[24px] bg-[#173F4D] p-7 text-white lg:sticky lg:top-[98px]">
                   <div className="font-inter text-[11px] uppercase tracking-[0.18em] text-white">{estimate.marketLabel}</div>
-                  <div className="mt-5 font-inter text-xs text-white/90">Coût approximatif du projet</div>
+                  <div className="mt-5 font-inter text-xs text-white/90">Prix du projet avant rédaction</div>
                   <div className="mt-2 font-playfair text-4xl">{estimate.formattedAmount} {estimate.currency === "XOF" ? "FCFA" : estimate.currency === "EUR" ? "€" : estimate.currency === "CAD" ? "CA$" : estimate.currency === "CHF" ? "CHF" : estimate.currency === "USD" ? "US$" : estimate.currency}</div>
                   <div className="mt-3 font-inter text-xs leading-[1.7] text-white/90">Tarif de base {estimate.baseRate} {estimate.currency === "XOF" ? "FCFA" : estimate.currency === "EUR" ? "€" : estimate.currency === "CAD" ? "CA$" : estimate.currency === "CHF" ? "CHF" : estimate.currency === "USD" ? "US$" : estimate.currency} par page × coefficient de niveau {estimate.levelCoefficient} × coefficient de complexité {estimate.complexityCoefficient}.</div>
                   <div className="mt-3 font-inter text-xs leading-[1.6] text-white/85">Les prix sont exprimés dans la devise du marché Trimémo applicable, qui peut différer de votre monnaie locale. La devise effectivement débitée est précisée avant la confirmation du paiement.</div>
                   {estimate.currency === "XOF" && <div className="mt-3 rounded-xl bg-white/10 p-3 font-inter text-xs leading-[1.6] text-white/90">Si vous payez par PayPal, le montant sera converti en euros selon la parité fixe FCFA/euro : environ {estimate.checkoutAmount} €.</div>}
-                  <div className="mt-5 rounded-xl border border-white/15 p-3 font-inter text-xs leading-[1.7] text-white/90">Le montant affiché couvre le document complet. Les mots de l’aperçu sont inclus dans ce prix global : ils ne sont pas gratuits et ne seront pas facturés une seconde fois.</div>
-                  <button onClick={() => void generatePublicProblematics()} disabled={loading} className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white font-inter text-sm font-semibold text-[#173F4D] disabled:opacity-50">
+                  <div className="mt-5 rounded-xl border border-white/15 p-3 font-inter text-xs leading-[1.7] text-white/90">Le montant affiché couvre uniquement le volume commandé. Consultez gratuitement l’aperçu avant de décider de payer la rédaction complète des pages demandées. Toute modification du projet nécessite un nouveau devis.</div>
+                  <button onClick={() => void acceptProjectEstimate()} disabled={loading} className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white font-inter text-sm font-semibold text-[#173F4D] disabled:opacity-50">
                     {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
-                    Commencer les problématiques
+                    Valider le prix et continuer
                   </button>
                   <button onClick={() => void reviseProjectInputs()} className="mt-3 w-full rounded-full border border-white/20 px-4 py-3 font-inter text-xs font-semibold text-white">Modifier les informations</button>
                 </aside>
@@ -4816,7 +4856,7 @@ export default function App() {
                   </div>
                   <button onClick={() => void analyzeProject()} disabled={loading} className="mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#173F4D] font-inter text-sm font-medium text-white disabled:opacity-50">
                     {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4 text-white" />}
-                    {project.writingMode==="targeted_writing"?"Préparer les parties et estimer le coût":"Analyser le projet et estimer le coût"}
+                    {project.writingMode==="targeted_writing"?"Obtenir le devis des pages ciblées":"Analyser le projet et obtenir le devis"}
                   </button>
                 </aside>
               </div>
