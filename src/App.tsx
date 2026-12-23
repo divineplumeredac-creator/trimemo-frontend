@@ -4727,14 +4727,14 @@ export default function App() {
                       {(estimate.reasons || []).map((item, index) => <li key={"reason-"+index}>• {item}</li>)}
                     </ul>
                   </div>
-                  {!estimate.countryDetected && <p className="mt-4 rounded-xl bg-[#173F4D]/10 p-3 font-inter text-xs leading-[1.6] text-[#173F4D]">Le pays n'a pas pu être détecté automatiquement. Le prix utilise provisoirement le marché international. Vérifiez le pays avant le paiement si ce tarif ne correspond pas à votre situation.</p>}
+                  {!estimate.countryDetected && <p className="mt-4 rounded-xl bg-[#173F4D]/10 p-3 font-inter text-xs leading-[1.6] text-[#173F4D]">Votre pays n’a pas pu être détecté automatiquement. Le montant reste indicatif ; contactez le support si la devise affichée ne correspond pas à votre situation.</p>}
                 </article>
                 <aside className="h-fit rounded-[24px] bg-[#173F4D] p-7 text-white lg:sticky lg:top-[98px]">
-                  <div className="font-inter text-[11px] uppercase tracking-[0.18em] text-white">{estimate.marketLabel}</div>
+                  <div className="font-inter text-[11px] uppercase tracking-[0.18em] text-white">Votre devis</div>
                   <div className="mt-5 font-inter text-xs text-white/90">Prix du projet avant rédaction</div>
                   <div className="mt-2 font-playfair text-4xl">{estimate.formattedAmount} {estimate.currency === "XOF" ? "FCFA" : estimate.currency === "EUR" ? "€" : estimate.currency === "CAD" ? "CA$" : estimate.currency === "CHF" ? "CHF" : estimate.currency === "USD" ? "US$" : estimate.currency}</div>
                   <div className="mt-3 font-inter text-xs leading-[1.7] text-white/90">Tarif de base {estimate.baseRate} {estimate.currency === "XOF" ? "FCFA" : estimate.currency === "EUR" ? "€" : estimate.currency === "CAD" ? "CA$" : estimate.currency === "CHF" ? "CHF" : estimate.currency === "USD" ? "US$" : estimate.currency} par page × coefficient de niveau {estimate.levelCoefficient} × coefficient de complexité {estimate.complexityCoefficient}.</div>
-                  <div className="mt-3 font-inter text-xs leading-[1.6] text-white/85">Les prix sont exprimés dans la devise du marché Trimémo applicable, qui peut différer de votre monnaie locale. La devise effectivement débitée est précisée avant la confirmation du paiement.</div>
+                  <div className="mt-3 font-inter text-xs leading-[1.6] text-white/85">La devise est déterminée automatiquement selon votre pays de connexion. La devise effectivement débitée est précisée avant la confirmation du paiement.</div>
                   {estimate.currency === "XOF" && <div className="mt-3 rounded-xl bg-white/10 p-3 font-inter text-xs leading-[1.6] text-white/90">Si vous payez par PayPal, le montant sera converti en euros selon la parité fixe FCFA/euro : environ {estimate.checkoutAmount} €.</div>}
                   <div className="mt-5 rounded-xl border border-white/15 p-3 font-inter text-xs leading-[1.7] text-white/90">Le montant affiché couvre uniquement le volume commandé. Consultez gratuitement l’aperçu avant de décider de payer la rédaction complète des pages demandées. Toute modification du projet nécessite un nouveau devis.</div>
                   <button onClick={() => void acceptProjectEstimate()} disabled={loading} className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white font-inter text-sm font-semibold text-[#173F4D] disabled:opacity-50">
