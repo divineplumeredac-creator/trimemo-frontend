@@ -83,27 +83,9 @@ function WritingWorkspacePreview(){
 
 export type SimulationChoice = {writingMode:"full_document"|"targeted_writing"; targetedParts:string[]; typeDoc:string; niveau:string; pages:number};
 const sections = ["Introduction générale","Problématique de recherche","Revue de littérature","Cadre conceptuel","Cadre théorique","Méthodologie de recherche","Analyse des résultats","Discussion des résultats","Recommandations","Conclusion générale","Chapitre personnalisé","Autre partie"];
-type Simulation = {minimum:number; maximum:number; typical:number; currency:string; marketLabel:string; countryDetected:boolean; pages:number; wordsPerPage:number};
+type Simulation = {minimum:number; maximum:number; typical:number; currency:string; countryDetected:boolean; pages:number; wordsPerPage:number};
 
-// Temporary preview-only snapshot of the administrator grid checked on 2026-12-23.
-// This is not a payment quote. Production always uses the API and must not use this snapshot.
-const previewMarkets = {
-  africa:{marketLabel:"Afrique francophone",currency:"XOF",rates:{devoir:150,rapport:200,memoire:250,article:300,these:300}},
-  europe:{marketLabel:"Europe",currency:"EUR",rates:{devoir:0.4,rapport:0.6,memoire:0.8,article:1,these:1.3}},
-  northAmerica:{marketLabel:"Canada / États-Unis",currency:"USD",rates:{devoir:0.5,rapport:0.75,memoire:1,article:1.25,these:1.6}},
-  international:{marketLabel:"Marché international",currency:"USD",rates:{devoir:0.5,rapport:0.75,memoire:1,article:1.25,these:1.6}}
-};
-function previewSimulation(choice:SimulationChoice,market:keyof typeof previewMarkets):Simulation {
-  const config=previewMarkets[market];
-  const kind=choice.typeDoc==="Thèse"?"these":choice.typeDoc==="Article scientifique"?"article":choice.typeDoc==="Rapport"?"rapport":["Dissertation","Devoir"].includes(choice.typeDoc)?"devoir":"memoire";
-  const level=choice.niveau==="Doctorat"?1.4:choice.niveau.startsWith("Master")?1.15:1;
-  const base=choice.pages*config.rates[kind]*level;
-  const round=(v:number)=>config.currency==="XOF"?Math.round(v):Math.round(v*100)/100;
-  return {minimum:round(base*0.9),maximum:round(base*1.2),typical:round(base),currency:config.currency,marketLabel:config.marketLabel,countryDetected:true,pages:choice.pages,wordsPerPage:320};
-}
 function PublicPriceSimulator({onContinue}:{onContinue:(choice:SimulationChoice)=>void}) {
-  const previewOnly=/^trimemo-frontend-[a-z0-9-]+\.vercel\.app$/i.test(window.location.hostname);
-  const [market,setMarket]=React.useState<keyof typeof previewMarkets>("africa");
   const [mode,setMode]=React.useState<SimulationChoice["writingMode"]>("full_document");
   const [part,setPart]=React.useState("Revue de littérature");
   const [typeDoc,setTypeDoc]=React.useState("Mémoire");
@@ -118,16 +100,13 @@ function PublicPriceSimulator({onContinue}:{onContinue:(choice:SimulationChoice)
   const valid=Number.isInteger(choice.pages)&&choice.pages>=1&&choice.pages<=300;
   async function simulate(e:React.FormEvent){
     e.preventDefault();if(!valid||busy)return;
-    if(previewOnly){
-      setError("");setResult(previewSimulation(choice,market));return;
-    }
     const id=++seq.current;setBusy(true);setError("");setResult(null);
     try{
       const base=import.meta.env.PROD?"":String(import.meta.env.VITE_API_BASE_URL||"https://trimemo-api.vercel.app").replace(/\/$/,"");
       const params=new URLSearchParams({typeDoc,niveau,pages:String(choice.pages)});
       const response=await fetch(base+"/api/estimate-project?"+params.toString(),{cache:"no-store",signal:AbortSignal.timeout(15000)});
       const data=await response.json();
-      if(!response.ok||!data.simulation)throw new Error("La simulation tarifaire est momentanément indisponible. Veuillez réessayer.");
+      if(!response.ok||!data.simulation)throw new Error(typeof data.error==="string" && data.error.startsWith("Votre pays") ? data.error : "La simulation tarifaire est momentanément indisponible. Veuillez réessayer.");
       if(seq.current===id)setResult(data.simulation);
     }catch(e){if(seq.current===id)setError(e instanceof Error?e.message:"La simulation est momentanément indisponible.");}
     finally{if(seq.current===id)setBusy(false);}
@@ -136,7 +115,7 @@ function PublicPriceSimulator({onContinue}:{onContinue:(choice:SimulationChoice)
   const field="mt-1 w-full min-h-12 rounded-xl border border-[#C9D5D4] bg-white px-3 py-2 text-sm";
   return <section id="simulateur" className="scroll-mt-24 bg-white px-5 py-12 sm:px-8">
     <div className="mx-auto max-w-[1080px]">
-      <EditorialTitle eyebrow="Tarifs" title="Estimez gratuitement le prix de votre projet" description="Sans compte, sans abonnement et sans engagement. Choisissez uniquement les pages dont vous avez besoin."/>
+      <EditorialTitle eyebrow="Tarifs" title="Estimez gratuitement le prix de votre projet" description="Sans compte et sans engagement. Votre pays est détecté automatiquement. Choisissez uniquement les pages dont vous avez besoin."/>
       <form onSubmit={simulate} className="mt-8 rounded-[24px] border border-[#E6E1D8] bg-[#F7F5EF] p-5 sm:p-8">
         <fieldset><legend className="font-semibold text-sm">Votre besoin</legend><div className="mt-3 grid gap-3 sm:grid-cols-2">
           {(["full_document","targeted_writing"] as const).map(m=><label key={m} className={"cursor-pointer rounded-xl border bg-white p-4 text-sm "+(mode===m?"border-[#173F4D]":"border-[#E6E1D8]")}><input type="radio" name="sim-mode" checked={mode===m} onChange={()=>{invalidate();setMode(m);setPages(m==="targeted_writing"?"10":"50");}}/> <strong>{m==="full_document"?"Document complet":"Une partie de mon document"}</strong></label>)}
@@ -147,14 +126,12 @@ function PublicPriceSimulator({onContinue}:{onContinue:(choice:SimulationChoice)
           <label className="text-sm font-medium">Niveau universitaire<select className={field} value={niveau} onChange={e=>{invalidate();setNiveau(e.target.value);}}>{["Licence 1","Licence 2","Licence 3","Master 1","Master 2","Doctorat","Autre"].map(s=><option key={s}>{s}</option>)}</select></label>
           <label className="text-sm font-medium">Nombre de pages<input className={field} type="number" min={1} max={300} step={1} required value={pages} onChange={e=>{invalidate();setPages(e.target.value);}}/></label>
         </div>
-        {previewOnly&&<label className="mt-4 block text-sm font-medium">Marché de simulation<select className={field} value={market} onChange={e=>{invalidate();setMarket(e.target.value as keyof typeof previewMarkets);}}>{Object.entries(previewMarkets).map(([key,value])=><option key={key} value={key}>{value.marketLabel}</option>)}</select><span className="mt-2 block text-xs text-[#5E6B73]">Version de test : calcul indicatif à partir de la grille du 23 décembre 2026. Le devis définitif sera établi par le serveur après connexion.</span></label>}
         <button type="submit" disabled={!valid||busy} className="mt-5 min-h-12 rounded-xl bg-[#173F4D] px-6 py-3 text-sm font-semibold text-white disabled:opacity-50">{busy?"Calcul en cours…":"Calculer mon prix"}</button>
         {error&&<p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
         {result&&<div aria-live="polite" className="mt-5 rounded-2xl border border-[#C6A477] bg-white p-5">
-          <p className="text-sm text-[#5E6B73]">{result.marketLabel} · {result.pages} pages</p>
+          <p className="text-sm text-[#5E6B73]">{result.pages} pages demandées</p>
           <p className="mt-2 font-playfair text-3xl font-bold">{money(result.typical,result.currency)}</p>
           <p className="mt-2 text-sm">Estimation pour une complexité moyenne. Fourchette : {money(result.minimum,result.currency)} à {money(result.maximum,result.currency)}.</p>
-          {!result.countryDetected&&<p className="mt-2 text-xs">Pays non détecté : tarif international indicatif.</p>}
           <p className="mt-3 text-sm text-[#5E6B73]">Le prix exact sera présenté après analyse de vos consignes, avant toute rédaction. Vous pourrez consulter un aperçu avant de payer.</p>
           <button type="button" onClick={()=>onContinue(choice)} className="mt-4 min-h-12 rounded-xl bg-[#173F4D] px-6 py-3 text-sm font-semibold text-white">Continuer avec mon projet</button>
         </div>}
