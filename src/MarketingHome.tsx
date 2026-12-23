@@ -4,7 +4,7 @@ import { ArrowRight, BookOpen, Check, CheckCircle2, ClipboardList, Eye, FileText
 const ink = '#173F4D';
 const gold = '#C6A477';
 const steps = [
-  { icon: ClipboardList, title: 'Présentez votre projet', description: 'Décrivez votre sujet, votre niveau d’études, vos consignes et vos documents de référence.' },
+  { icon: ClipboardList, title: 'Estimez puis présentez votre projet', description: 'Simulez le prix sans compte, puis connectez-vous pour préciser vos consignes et valider votre devis avant la rédaction.' },
   { icon: Layers, title: 'Validez votre problématique et votre plan', description: 'Choisissez votre problématique, ajustez les propositions et validez un plan adapté.' },
   { icon: FileText, title: 'Rédigez progressivement', description: 'Lancez la rédaction selon le plan validé : Trimémo développe votre document étape par étape, jusqu’à l’aperçu.' },
   { icon: Eye, title: 'Découvrez votre aperçu et payez', description: 'Consultez un aperçu adapté à votre projet, puis effectuez le paiement pour poursuivre la rédaction complète.' },
@@ -81,7 +81,66 @@ function WritingWorkspacePreview(){
   </div>;
 }
 
-export default function MarketingHome({ onStart, onRevision, onAmbassadors }: { onStart: () => void; onRevision: () => void; onAmbassadors: () => void }) {
+export type SimulationChoice = {writingMode:"full_document"|"targeted_writing"; targetedParts:string[]; typeDoc:string; niveau:string; pages:number};
+const sections = ["Introduction générale","Problématique de recherche","Revue de littérature","Cadre conceptuel","Cadre théorique","Méthodologie de recherche","Analyse des résultats","Discussion des résultats","Recommandations","Conclusion générale","Chapitre personnalisé","Autre partie"];
+type Simulation = {minimum:number; maximum:number; typical:number; currency:string; marketLabel:string; countryDetected:boolean; pages:number; wordsPerPage:number};
+
+function PublicPriceSimulator({onContinue}:{onContinue:(choice:SimulationChoice)=>void}) {
+  const [mode,setMode]=React.useState<SimulationChoice["writingMode"]>("full_document");
+  const [part,setPart]=React.useState("Revue de littérature");
+  const [typeDoc,setTypeDoc]=React.useState("Mémoire");
+  const [niveau,setNiveau]=React.useState("Licence 3");
+  const [pages,setPages]=React.useState("50");
+  const [result,setResult]=React.useState<Simulation|null>(null);
+  const [busy,setBusy]=React.useState(false);
+  const [error,setError]=React.useState("");
+  const seq=React.useRef(0);
+  const invalidate=()=>{seq.current++;setResult(null);setError("");setBusy(false);};
+  const choice:SimulationChoice={writingMode:mode,targetedParts:mode==="targeted_writing"?[part]:[],typeDoc,niveau,pages:Number(pages)};
+  const valid=Number.isInteger(choice.pages)&&choice.pages>=1&&choice.pages<=300;
+  async function simulate(e:React.FormEvent){
+    e.preventDefault();if(!valid||busy)return;
+    const id=++seq.current;setBusy(true);setError("");setResult(null);
+    try{
+      const base=import.meta.env.PROD?"":String(import.meta.env.VITE_API_BASE_URL||"https://trimemo-api.vercel.app").replace(/\/$/,"");
+      const params=new URLSearchParams({typeDoc,niveau,pages:String(choice.pages)});
+      const response=await fetch(base+"/api/estimate-project?"+params.toString(),{cache:"no-store",signal:AbortSignal.timeout(15000)});
+      const data=await response.json();
+      if(!response.ok||!data.simulation)throw new Error(data.error||"La simulation est momentanément indisponible.");
+      if(seq.current===id)setResult(data.simulation);
+    }catch(e){if(seq.current===id)setError(e instanceof Error?e.message:"La simulation est momentanément indisponible.");}
+    finally{if(seq.current===id)setBusy(false);}
+  }
+  const money=(n:number,c:string)=>new Intl.NumberFormat("fr-FR",{maximumFractionDigits:c==="XOF"?0:2}).format(n)+" "+(c==="XOF"?"FCFA":c==="EUR"?"€":c);
+  const field="mt-1 w-full min-h-12 rounded-xl border border-[#C9D5D4] bg-white px-3 py-2 text-sm";
+  return <section id="simulateur" className="scroll-mt-24 bg-white px-5 py-12 sm:px-8">
+    <div className="mx-auto max-w-[1080px]">
+      <EditorialTitle eyebrow="Tarifs" title="Estimez gratuitement le prix de votre projet" description="Sans compte, sans abonnement et sans engagement. Choisissez uniquement les pages dont vous avez besoin."/>
+      <form onSubmit={simulate} className="mt-8 rounded-[24px] border border-[#E6E1D8] bg-[#F7F5EF] p-5 sm:p-8">
+        <fieldset><legend className="font-semibold text-sm">Votre besoin</legend><div className="mt-3 grid gap-3 sm:grid-cols-2">
+          {(["full_document","targeted_writing"] as const).map(m=><label key={m} className={"cursor-pointer rounded-xl border bg-white p-4 text-sm "+(mode===m?"border-[#173F4D]":"border-[#E6E1D8]")}><input type="radio" name="sim-mode" checked={mode===m} onChange={()=>{invalidate();setMode(m);setPages(m==="targeted_writing"?"10":"50");}}/> <strong>{m==="full_document"?"Document complet":"Une partie de mon document"}</strong></label>)}
+        </div></fieldset>
+        {mode==="targeted_writing"&&<label className="mt-4 block text-sm font-medium">Partie à rédiger<select className={field} value={part} onChange={e=>{invalidate();setPart(e.target.value);}}>{sections.map(s=><option key={s}>{s}</option>)}</select></label>}
+        <div className="mt-4 grid gap-4 sm:grid-cols-3">
+          <label className="text-sm font-medium">Type de document<select className={field} value={typeDoc} onChange={e=>{invalidate();setTypeDoc(e.target.value);}}>{["Mémoire","Thèse","Rapport","Dissertation","Devoir","Article scientifique","Autre"].map(s=><option key={s}>{s}</option>)}</select></label>
+          <label className="text-sm font-medium">Niveau universitaire<select className={field} value={niveau} onChange={e=>{invalidate();setNiveau(e.target.value);}}>{["Licence 1","Licence 2","Licence 3","Master 1","Master 2","Doctorat","Autre"].map(s=><option key={s}>{s}</option>)}</select></label>
+          <label className="text-sm font-medium">Nombre de pages<input className={field} type="number" min={1} max={300} step={1} required value={pages} onChange={e=>{invalidate();setPages(e.target.value);}}/></label>
+        </div>
+        <button type="submit" disabled={!valid||busy} className="mt-5 min-h-12 rounded-xl bg-[#173F4D] px-6 py-3 text-sm font-semibold text-white disabled:opacity-50">{busy?"Calcul en cours…":"Calculer mon prix"}</button>
+        {error&&<p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+        {result&&<div aria-live="polite" className="mt-5 rounded-2xl border border-[#C6A477] bg-white p-5">
+          <p className="text-sm text-[#5E6B73]">{result.marketLabel} · {result.pages} pages</p>
+          <p className="mt-2 font-playfair text-3xl font-bold">{money(result.typical,result.currency)}</p>
+          <p className="mt-2 text-sm">Estimation pour une complexité moyenne. Fourchette : {money(result.minimum,result.currency)} à {money(result.maximum,result.currency)}.</p>
+          {!result.countryDetected&&<p className="mt-2 text-xs">Pays non détecté : tarif international indicatif.</p>}
+          <p className="mt-3 text-sm text-[#5E6B73]">Le prix exact sera présenté après analyse de vos consignes, avant toute rédaction. Vous pourrez consulter un aperçu avant de payer.</p>
+          <button type="button" onClick={()=>onContinue(choice)} className="mt-4 min-h-12 rounded-xl bg-[#173F4D] px-6 py-3 text-sm font-semibold text-white">Continuer avec mon projet</button>
+        </div>}
+      </form>
+    </div>
+  </section>;
+}
+export default function MarketingHome({ onStart, onSimulatedStart, onRevision, onAmbassadors }: { onStart: () => void; onSimulatedStart: (choice:SimulationChoice)=>void; onRevision: () => void; onAmbassadors: () => void }) {
   return <div className="studio-home font-inter text-[#173F4D]">
     <section className="relative overflow-hidden bg-[#F7F5EF] px-5 pb-14 pt-10 sm:px-8 sm:pt-14 lg:pb-16">
       <div className="pointer-events-none absolute -right-20 top-4 h-[500px] w-[500px] rounded-full bg-[#E5D6BB]/40 blur-[100px]"/>
@@ -93,7 +152,7 @@ export default function MarketingHome({ onStart, onRevision, onAmbassadors }: { 
             <button type="button" onClick={onStart} className="inline-flex min-h-13 items-center justify-center gap-3 rounded-xl bg-[#173F4D] px-7 py-4 text-sm font-semibold text-white shadow-[0_10px_25px_-13px_rgba(23,63,77,0.75)] transition hover:-translate-y-0.5 hover:bg-[#245B6D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#173F4D]">Commencer mon projet <ArrowRight size={17}/></button>
             <a href="#fonctionnement" className="inline-flex min-h-13 items-center justify-center rounded-xl border border-[#C6A477] bg-transparent px-6 py-4 text-sm font-semibold text-[#173F4D] transition hover:bg-[#EEE3D2]">Découvrir le parcours</a>
           </div>
-          <p className="mt-4 max-w-lg text-xs leading-6 text-[#67747A]">Décrivez votre projet, transmettez vos consignes et vos documents de référence.</p>
+          <p className="mt-4 max-w-lg text-xs leading-6 text-[#67747A]">Estimez votre prix sans compte. Aucun abonnement : vous ne payez que le travail demandé.</p>
           <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-[#DED8CD] pt-5 text-xs font-medium text-[#55666E]">
             <span className="inline-flex items-center gap-2"><GraduationCap size={17} color={gold}/> Licence · Master · Doctorat</span>
             <span className="hidden h-4 w-px bg-[#C6A477]/70 sm:block"/>
@@ -103,6 +162,8 @@ export default function MarketingHome({ onStart, onRevision, onAmbassadors }: { 
         <WritingWorkspacePreview/>
       </div>
     </section>
+
+    <PublicPriceSimulator onContinue={onSimulatedStart}/>
 
     <section aria-labelledby="difference-trimemo" className="bg-white px-5 py-12 sm:px-8 lg:py-16">
       <div className="mx-auto max-w-[1190px]">
